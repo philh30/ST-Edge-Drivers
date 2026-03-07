@@ -1,0 +1,15 @@
+name: child-temp
+components:
+- id: main
+  label: Temperature
+  capabilities:
+  - id: temperatureMeasurement
+    version: 1
+  - id: refresh
+    version: 1
+  categories:
+  - name: TemperatureSensor
+metadata:
+  deviceType: TemperatureSensor
+  ocfDeviceType: oic.d.temperaturesensor
+  deviceTypeId: TemperatureSensor

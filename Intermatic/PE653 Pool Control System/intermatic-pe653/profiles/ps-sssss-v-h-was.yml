@@ -28,68 +28,41 @@ components:
     version: 1
   - id: thermostatHeatingSetpoint
     version: 1
-  categories:
-  - name: WaterValve
 - id: circuit1
   label: Circuit 1
   capabilities:
   - id: switch
     version: 1
-  categories:
-  - name: Switch
 - id: circuit2
   label: Circuit 2
   capabilities:
   - id: switch
     version: 1
-  categories:
-  - name: Switch
 - id: circuit3
   label: Circuit 3
   capabilities:
   - id: switch
     version: 1
-  categories:
-  - name: Switch
 - id: circuit4
   label: Circuit 4
   capabilities:
   - id: switch
     version: 1
-  categories:
-  - name: Switch
 - id: circuit5
   label: Circuit 5
   capabilities:
   - id: switch
     version: 1
-  categories:
-  - name: Switch
 - id: air
   label: Air
   capabilities:
   - id: temperatureMeasurement
     version: 1
-  categories:
-  - name: Thermostat
 - id: solar
   label: Solar
   capabilities:
   - id: temperatureMeasurement
     version: 1
-  categories:
-  - name: Thermostat
-- id: schedules
-  label: Schedules
-  capabilities:
-  - id: platinummassive43262.pe653Schedule
-    version: 1
-  - id: platinummassive43262.pe653ScheduleTime
-    version: 1
-  - id: platinummassive43262.pe653Schedules
-    version: 1
-  categories:
-  - name: RemoteController
 metadata:
   deviceType: WaterValve
   ocfDeviceType: oic.d.watervalve
@@ -97,44 +70,16 @@ metadata:
   vid: 8feadf1a-0131-3cf1-8899-f06ecb918d63
   mnmn: SmartThingsCommunity
 preferences:
-  - title: "Mode"
+  - title: "Operation Mode"
     name: mode
     description: "Switch between configuration and operation mode"
     required: true
     preferenceType: enumeration
     definition:
       options:
-        configuration: "Configuration Mode"
-        operation: "Operation Mode"
+        configuration: "Configuration (Show Schedules)"
+        operation: "Operation (Clean View)"
       default: operation
-  - title: "Current Profile"
-    name: changeProfile
-    description: "Choose profile to use"
-    required: true
-    preferenceType: enumeration
-    definition:
-      options:
-        pssssssvhwas: "PS-SSSSS-V-H-WAS"
-      default: pssssssvhwas
-  - title: "Time Zone (offset from UTC)"
-    name: timezoneUTC
-    description: "Enter the local time zone offset from UTC (-12 to +14 hours)"
-    required: true
-    preferenceType: integer
-    definition:
-      minimum: -12
-      maximum: 14
-      default: -5
-  - title: "Daylight Savings Time"
-    name: timezoneDST
-    description: "Change the PE653 time to reflect daylight savings vs standard time."
-    required: true
-    preferenceType: enumeration
-    definition:
-      options:
-        0: "Standard time (winter)"
-        1: "Daylight savings time (summer)"
-      default: 0
   - title: "Water Temperature Offset"
     name: offsetWater
     description: "Water temperature offset (-5 to +5 degrees F)"
@@ -162,9 +107,28 @@ preferences:
       minimum: -5
       maximum: 5
       default: 0
+  - title: "Time Zone (offset from UTC)"
+    name: timezoneUTC
+    description: "Enter the local time zone offset from UTC (-12 to +14 hours)"
+    required: true
+    preferenceType: integer
+    definition:
+      minimum: -12
+      maximum: 14
+      default: -5
+  - title: "Daylight Savings Time"
+    name: timezoneDST
+    description: "Change the PE653 time to reflect daylight savings vs standard time"
+    required: true
+    preferenceType: enumeration
+    definition:
+      options:
+        0: "Standard time (winter)"
+        1: "Daylight savings time (summer)"
+      default: 0
   - title: "Thermostat Setpoint Scale"
     name: setpointScale
-    description: "Some firmware versions require the alternate setpoint scale. If thermostat setpoint changes do not work, try changing this setting."
+    description: "Some firmware versions require alternate setpoint scale"
     required: true
     preferenceType: enumeration
     definition:
@@ -174,7 +138,7 @@ preferences:
       default: 0
   - title: "Z-Wave Delay (in milliseconds)"
     name: zwDelay
-    description: "Delay between z-wave commands sent to the PE653. Default is 1000ms (1s)."
+    description: "Delay between z-wave commands sent to the PE653. Default is 1000ms (1s)"
     required: true
     preferenceType: integer
     definition:

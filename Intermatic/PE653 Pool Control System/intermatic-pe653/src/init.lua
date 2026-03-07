@@ -1,29 +1,6 @@
--- Copyright 2022 philh30
---
--- Licensed under the Apache License, Version 2.0 (the "License");
--- you may not use this file except in compliance with the License.
--- You may obtain a copy of the License at
---
---     http://www.apache.org/licenses/LICENSE-2.0
---
--- Unless required by applicable law or agreed to in writing, software
--- distributed under the License is distributed on an "AS IS" BASIS,
--- WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
--- See the License for the specific language governing permissions and
--- limitations under the License.
+-- Copyright 2022 philh30 modernized 2026
+-- Licensed under the Apache License, Version 2.0
 
-local Basic = (require "st.zwave.CommandClass.Basic")({ version = 1 })
-local SwitchBinary = (require "st.zwave.CommandClass.SwitchBinary")({ version = 1 })
-local SwitchAll = (require "st.zwave.CommandClass.SwitchAll")({ version = 1 })
-local SensorMultilevel = (require "st.zwave.CommandClass.SensorMultilevel")({ version = 1 })
-local ThermostatSetpoint = (require "st.zwave.CommandClass.ThermostatSetpoint")({ version = 1 })
-local MultiInstance = (require "st.zwave.CommandClass.MultiInstance")({ version = 1 })
-local Configuration = (require "st.zwave.CommandClass.Configuration")({ version = 2 })
-local ManufacturerSpecific = (require "st.zwave.CommandClass.ManufacturerSpecific")({ version = 1 })
-local Powerlevel = (require "st.zwave.CommandClass.Powerlevel")({ version = 1 })
-local Clock = (require "st.zwave.CommandClass.Clock")({ version = 1 })
-local Association = (require "st.zwave.CommandClass.Association")({ version = 1 })
-local Version = (require "st.zwave.CommandClass.Version")({ version = 1 })
 local capabilities = require "st.capabilities"
 local ZwaveDriver = require "st.zwave.driver"
 local defaults = require "st.zwave.defaults"
@@ -32,199 +9,212 @@ local log = require "log"
 local capdefs = require "capabilitydefs"
 local config_cmd_handlers = require "config_cmd_handlers"
 
+-- Z-Wave Command Classes
+local Basic = require "st.zwave.CommandClass.Basic"
+local SwitchBinary = require "st.zwave.CommandClass.SwitchBinary"
+local SwitchAll = require "st.zwave.CommandClass.SwitchAll"
+local SensorMultilevel = require "st.zwave.CommandClass.SensorMultilevel"
+local ThermostatSetpoint = require "st.zwave.CommandClass.ThermostatSetpoint"
+local MultiInstance = require "st.zwave.CommandClass.MultiInstance"
+local Configuration = require "st.zwave.CommandClass.Configuration"
+local ManufacturerSpecific = require "st.zwave.CommandClass.ManufacturerSpecific"
+local Powerlevel = require "st.zwave.CommandClass.Powerlevel"
+local Clock = require "st.zwave.CommandClass.Clock"
+local Association = require "st.zwave.CommandClass.Association"
+local Version = require "st.zwave.CommandClass.Version"
+
 local utilities = require "utilities"
 local cc_handlers = require "cc_handlers"
 local commands = require "commands"
 local throttle_send = require "throttle_send"
 local get = require "get_constants"
 local map = require "cap_ep_map"
+local zwave_optimizer = require "zwave-optimizer"
+local child_manager = require "child-manager"
 
-local ZWAVE_FINGERPRINTS = {
-  {mfr = 0x0005, prod = 0x5045, model = 0x0653}, -- PE653
-}
-
---local CONFIG_PARAMS = {}
+-- ============================================================================
+-- Device Fingerprinting
+-- ============================================================================
 
 local function can_handle_zwave(opts, driver, device, ...)
-  for _, fingerprint in ipairs(ZWAVE_FINGERPRINTS) do
-    if device:id_match(fingerprint.mfr, fingerprint.prod, fingerprint.model) then
-      return true
-    end
-  end
-  return false
+  return device:id_match(0x0005, 0x5045, 0x0653)
 end
 
---- @param driver st.zwave.Driver
---- @param device st.zwave.Device
+-- ============================================================================
+-- Lifecycle: Device Init
+-- ============================================================================
+
 local function dev_init(driver, device)
-  log.trace('Device initializing...')
-  log.trace('Checking endpoint mappings to components|capabilities:')
-  for _, component in pairs(device.profile.components) do
-    for _, capability in pairs(component.capabilities) do
-      if capability.id == 'refresh' then
-        log.trace(component.id .. '|' .. capability.id .. ' mapping not required.')
+  -- Child device init path
+  if device.network_type == "DEVICE_EDGE_CHILD" then
+    local key = device.parent_assigned_child_key
+    log.info("Child device init fired: " .. device.label .. " key=" .. tostring(key))
+    -- The SDK now has this child in its live cache. get_child_list() will work
+    -- for this child from this point forward. Nothing else needed here.
+    return
+  end
+
+  log.info("Initializing PE653 device: " .. device.label)
+
+  -- Enable child device lookup by Z-Wave source channel.
+  -- Child keys are "circuit1".."circuit5" (1-indexed), matching src_channel 1..5.
+  device:set_find_child(function(parent, src_channel)
+    return parent:get_child_by_parent_assigned_key("circuit" .. tostring(src_channel))
+  end)
+
+  -- Initialize Z-Wave optimization
+  zwave_optimizer.initialize_optimization(driver, device)
+
+  -- On driver restart, existing child devices don't re-fire their init events.
+  -- The persistent "created_children" field in child-manager tracks what exists,
+  -- so sync_children won't re-create them. Run a delayed sync to catch any
+  -- profile mismatches after the SDK finishes its startup sequence.
+  local captured_id = device.id
+  device.thread:call_with_delay(2, function()
+    local live_device = driver:get_device_info(captured_id)
+    if live_device then
+      log.info("Startup child sync for: " .. captured_id)
+      child_manager.sync_children(driver, captured_id, live_device)
+    end
+  end)
+
+  log.info("PE653 device initialization complete")
+end
+
+-- ============================================================================
+-- Lifecycle: Preferences Changed
+-- ============================================================================
+
+local function infoChanged_handler(driver, device, event, args)
+  -- Skip if this is a child device
+  if device.network_type == "DEVICE_EDGE_CHILD" then
+    return
+  end
+
+  log.info("Preferences changed for device: " .. device.label)
+
+  local prefs = device.preferences or {}
+  local old_mode = args and args.old_st_store and args.old_st_store.preferences and args.old_st_store.preferences.mode
+
+  -- Map changeProfile preference keys (no dashes) to actual profile YAML names (with dashes)
+  local PROFILE_KEY_TO_NAME = {
+    p_ssss__hwa_  = "p_-ssss_-_-h-wa_",
+    p_ssss__hwas  = "p_-ssss_-_-h-was",
+    p_sssss__wa_  = "p_-sssss-_-_-wa_",
+    p_sssss__was  = "p_-sssss-_-_-was",
+    p_sss____wa_  = "p_-sss__-_-_-wa_",
+    pssss___hwas  = "ps-sss__-_-h-was",
+    pssss__vhwas  = "ps-sss__-v-h-was",
+    pssss_sv_was  = "ps-sss_s-v-_-was",
+    pssssssvhwas  = "ps-sssss-v-h-was",
+  }
+
+  -- Handle mode switch (configuration vs operation)
+  if old_mode and old_mode ~= prefs.mode then
+    log.warn("Mode changed from " .. old_mode .. " to " .. prefs.mode)
+
+    local profile_key = prefs.changeProfile
+    local new_profile = (prefs.mode == 'configuration') and "configuration-mode"
+                        or PROFILE_KEY_TO_NAME[profile_key]
+    if not new_profile then
+      log.error("Unknown changeProfile key: " .. tostring(profile_key) .. " — cannot switch profile")
+      return
+    end
+    log.info("Switching to profile: " .. new_profile)
+
+    device:try_update_metadata({ profile = new_profile })
+
+    -- Capture device ID as a plain string NOW, before the async delay.
+    -- The device object is a live proxy that may return nil fields after the
+    -- delay boundary. A plain string survives the async context safely.
+    local captured_id = device.id
+    log.debug("Captured device ID for delayed sync: " .. tostring(captured_id))
+
+    device.thread:call_with_delay(2, function()
+      -- Re-fetch a fresh live device reference inside the callback
+      local live_device = driver:get_device_info(captured_id)
+      if live_device then
+        child_manager.sync_children(driver, captured_id, live_device)
       else
-        if map.CAP_MAP[component.id] then
-          if map.CAP_MAP[component.id][capability.id] then 
-            log.trace(utilities.pad(map.CAP_MAP[component.id][capability.id],25), '=', component.id .. '|' .. capability.id)
-          else
-            log.error(component.id .. '.' .. capability.id .. ' failed to map. Report this error.')
-          end
-        else
-          log.error(component.id .. ' not found in component/capability map. Report this error.')
-        end
+        log.error("Could not re-fetch device after delay, ID: " .. tostring(captured_id))
       end
+    end)
+  else
+    -- First time or preference change - sync children immediately (no delay needed)
+    child_manager.sync_children(driver, device.id, device)
+  end
+
+  -- Handle temperature offsets
+  local water = (prefs.offsetWater or 0)
+  local air = (prefs.offsetAir or 0)
+  local solar = (prefs.offsetSolar or 0)
+
+  water = (water < 0) and (256 + water) or water
+  air = (air < 0) and (256 + air) or air
+  solar = (solar < 0) and (256 + solar) or solar
+
+  local offset_cmds = commands.set_config(3, 4, water * 256^3 + air * 256^2 + solar * 256)
+  local refresh_cmds = commands.refresh_commands()
+  for _, cmd in ipairs(refresh_cmds) do
+    table.insert(offset_cmds, cmd)
+  end
+  throttle_send(device, offset_cmds)
+end
+
+--- Handle switch on/off commands (parent and child devices)
+local function set_switch(driver, device, command)
+  local target_device = device
+  local endpoint = 1
+
+  -- If this is a child device, route to parent
+  if device.network_type == "DEVICE_EDGE_CHILD" then
+    target_device = device:get_parent_device()
+    -- Child key is "circuit1".."circuit5" — extract the number
+    local circuit_num = tonumber(device.parent_assigned_child_key:match("%d+"))
+    endpoint = circuit_num or 1
+
+    -- Emit event on child for immediate feedback
+    device:emit_event(capabilities.switch.switch(command.command))
+  else
+    -- Parent device command routing
+    if command.component == "main" then
+      endpoint = 1
+    elseif map.CAP_MAP[command.component] and map.CAP_MAP[command.component][command.capability] ~= 'poolSpaMode' then
+      endpoint = map.INSTANCE_KEY[map.CAP_MAP[command.component][command.capability]] or 1
     end
   end
-  local basic_refresh = function()
-    log.warn('BASIC REFRESH')
-    commands.refresh(driver,device)
+
+  -- Build and send command
+  local cmds = commands.set_channel_state(endpoint, command.command)
+  local refresh = commands.refresh_commands()
+  for _, c in ipairs(refresh) do
+    table.insert(cmds, c)
   end
-  local basic_poll_freq = 600
-  log.trace(string.format('Setting up basic polling every %s minutes.',basic_poll_freq/60))
-  device.thread:call_on_schedule(basic_poll_freq,basic_refresh,'basicRefresh')
-  local full_config_poll_offset = 300
-  local full_config_poll_freq = 7200
-  local full_config_refresh = function()
-    log.warn('FULL CONFIG REFRESH')
-    commands.configrefresh(driver,device)
-  end
-  local full_config_startup = function()
-    log.warn(string.format('Setting up full configuration polling every %s hours.',full_config_poll_freq/3600))
-    device.thread:call_on_schedule(full_config_poll_freq,full_config_refresh,'configRefresh')
-  end
-  log.trace(string.format('Full configuration polling will be set up in %s minutes, and will run every %s hours.',full_config_poll_offset/60,full_config_poll_freq/3600))
-  device.thread:call_with_delay(full_config_poll_offset,full_config_startup,'configStartup')
-  log.trace('Device initialized.')
+  throttle_send(target_device, cmds)
 end
 
-local function dev_added(driver, device)
-  log.debug('Device added.')
+--- Handle thermostat setpoint changes
+local function set_heating_setpoint(driver, device, command)
+  local is_pool = (map.CAP_MAP[command.component] and
+                   map.CAP_MAP[command.component][command.capability] == 'thermostatSetpointPool')
+
+  local cmds = is_pool and
+    commands.set_pool_setpoint(device, command.args.setpoint) or
+    commands.set_spa_setpoint(device, command.args.setpoint)
+
+  throttle_send(device, cmds)
 end
 
---- Handle changes to settings
----
---- @param driver st.zwave.Driver
---- @param device st.zwave.Device
-local function infoChanged_handler(driver, device, event, args)
-  log.info(device.id .. ": " .. device.device_network_id .. " > INFO CHANGED")
-
-  if args.old_st_store.preferences.mode ~= device.preferences.mode then
-    local mode = device.preferences.mode
-    local pref=device.preferences.changeProfile
-    local create_device_msg = {
-      profile = (mode=='configuration') and 'configuration-mode' or (pref:sub(1,2) .. '-' .. pref:sub(3,7) .. '-' .. pref:sub(8,8) .. '-' .. pref:sub(9,9) .. '-' .. pref:sub(10,12)),
-    }
-    assert (device:try_update_metadata(create_device_msg), "Failed to change device")
-    log.warn('Changed to new profile. App restart required.')
-  end
-
-  local water = (device.preferences.offsetWater < 0) and (256 + device.preferences.offsetWater) or device.preferences.offsetWater
-  local air = (device.preferences.offsetAir < 0) and (256 + device.preferences.offsetAir) or device.preferences.offsetAir
-  local solar = (device.preferences.offsetSolar < 0) and (256 + device.preferences.offsetSolar) or device.preferences.offsetSolar
-  local cmds = commands.set_config(3,4,water*256^3+air*256^2+solar*256)
-  local add_cmds = commands.get_config(3)
-	for _, cmd in ipairs (add_cmds) do
-		table.insert(cmds,cmd)
-	end
-  throttle_send(device,cmds)
+--- Handle refresh command
+local function handle_refresh(driver, device, command)
+  log.info("Refresh command triggered")
+  throttle_send(device, commands.refresh_commands())
 end
 
---- Switch flipped in app
----
---- @param driver st.zwave.Driver
---- @param device st.zwave.Device
-local function set_switch(driver,device,command)
-  log.debug(string.format('%s %s flipped to %s',command.capability,command.component,command.command))
-  local cmds = {}
-  if map.CAP_MAP[command.component][command.capability] ~= 'poolSpaMode' then
-    local instance = map.INSTANCE_KEY[map.CAP_MAP[command.component][command.capability]]
-    cmds = commands.set_channel_state(instance,command.command)
-  else
-    cmds = commands.set_pool_spa_mode(device,command.command)
-  end
-  local add_cmds = commands.refresh_commands()
-	for _, cmd in ipairs (add_cmds) do
-		table.insert(cmds,cmd)
-	end
-	throttle_send(device,cmds)
-end
+-- ============================================================================
+-- Driver Template
+-- ============================================================================
 
---- Heating setpoint changed in app
----
---- @param driver st.zwave.Driver
---- @param device st.zwave.Device
-local function set_heating_setpoint(driver,device,command)
-  log.debug(string.format('%s %s flipped to %s',command.capability,command.component,command.args.setpoint))
-  local cmds = {}
-  if map.CAP_MAP[command.component][command.capability] == 'thermostatSetpointPool' then
-    cmds = commands.set_pool_setpoint(device,command.args.setpoint)
-  elseif map.CAP_MAP[command.component][command.capability] == 'thermostatSetpointSpa' then
-    cmds = commands.set_spa_setpoint(device,command.args.setpoint)
-  end
-  local add_cmds = commands.refresh_commands()
-  for _, cmd in ipairs (add_cmds) do
-		table.insert(cmds,cmd)
-	end
-	throttle_send(device,cmds)
-end
-
---- VSP speed changed in app
----
---- @param driver st.zwave.Driver
---- @param device st.zwave.Device
-local function set_vsp(driver,device,command)
-  log.debug(string.format('%s %s set to %s',command.capability,command.component,command.args.vspSpeed))
-  local cmds = {}
-  local channel = tonumber(command.args.vspSpeed)
-  if channel == 0 then
-    cmds = commands.set_channel_state(get.VSP_CHAN_NO(1), 'off')
-  else
-    cmds = commands.set_channel_state(get.VSP_CHAN_NO(channel), 'on')
-  end
-  local add_cmds = commands.refresh_commands()
-	for _, cmd in ipairs (add_cmds) do
-		table.insert(cmds,cmd)
-	end
-	throttle_send(device,cmds)
-end
-
---- Schedule selected in app
----
---- @param driver st.zwave.Driver
---- @param device st.zwave.Device
-local function fetch_schedule(driver,device,command)
-  local param_num = tonumber(command.args.schedule) - 100
-  local friendly_name = get.CONFIG_PARAMS[param_num].friendlyname
-  log.debug(string.format('Fetching parameter %s, schedule %s.',param_num,friendly_name))
-  local comp = map.GET_COMP(device,'schedule')
-  if comp then
-    device:emit_component_event(device.profile.components[comp],map.EP_MAP['schedule'].cap({ value = command.args.schedule }))
-    device:emit_component_event(device.profile.components[comp],capabilities[capdefs.scheduleTime.name].scheduleTime({ value = 'Querying schedule' }))
-  end
-  local cmd = commands.get_config(param_num)
-  throttle_send(device,cmd)
-end
-
---- Schedule run time entered in app
----
---- @param driver st.zwave.Driver
---- @param device st.zwave.Device
-local function set_schedule_time(driver,device,command)
-  local param_num = device:get_latest_state('schedules',capdefs.schedule.name,'schedule') - 100
-  local times = { utilities.splitTime(command.args.scheduleTime) }
-  if times[1] then
-    log.debug(string.format('Setting schedule %s to %s:%s-%s:%s',get.CONFIG_PARAMS[param_num].friendlyname,times[1],times[2],times[3],times[4]))
-    throttle_send(device,commands.set_schedule_by_param(param_num,times[1],times[2],times[3],times[4]),4)
-  else
-    log.debug(string.format('Erasing schedule %s',get.CONFIG_PARAMS[param_num].friendlyname))
-    throttle_send(device,commands.reset_schedule_by_param(param_num),2)
-  end
-end
-
-
----------------------------
--- Driver template
 local driver_template = {
   zwave_handlers = {
     [cc.BASIC] = {
@@ -263,12 +253,13 @@ local driver_template = {
     },
     [cc.VERSION] = {
       [Version.REPORT] = cc_handlers.version_report,
-      [Version.COMMAND_CLASS_REPORT] = cc_handlers.version_cc_report
+      [Version.COMMAND_CLASS_REPORT] = cc_handlers.version_cc_report,
     },
     [cc.MANUFACTURER_PROPRIETARY] = {
       [0x00] = cc_handlers.manufacturer_proprietary_report,
     },
   },
+
   supported_capabilities = {
     capabilities.temperatureMeasurement,
     capabilities.switch,
@@ -306,30 +297,31 @@ local driver_template = {
     capdefs.vspSpeedMax.capability,
     capdefs.waterOffset.capability,
   },
+
   lifecycle_handlers = {
     init = dev_init,
-    added = dev_added,
     infoChanged = infoChanged_handler,
   },
+
   capability_handlers = {
     [capabilities.switch.ID] = {
       [capabilities.switch.commands.on.NAME] = set_switch,
       [capabilities.switch.commands.off.NAME] = set_switch,
     },
     [capabilities.refresh.ID] = {
-      [capabilities.refresh.commands.refresh.NAME] = commands.refresh,
+      [capabilities.refresh.commands.refresh.NAME] = handle_refresh,
     },
     [capabilities.thermostatHeatingSetpoint.ID] = {
       [capabilities.thermostatHeatingSetpoint.commands.setHeatingSetpoint.NAME] = set_heating_setpoint,
     },
     [capdefs.pumpSpeed.capability.ID] = {
-      [capdefs.pumpSpeed.capability.commands.setVSPSpeed.NAME] = set_vsp,
+      [capdefs.pumpSpeed.capability.commands.setVSPSpeed.NAME] = require("commands").set_vsp,
     },
     [capdefs.schedule.capability.ID] = {
-      [capdefs.schedule.capability.commands.fetchSchedule.NAME] = fetch_schedule,
+      [capdefs.schedule.capability.commands.fetchSchedule.NAME] = require("commands").fetch_schedule,
     },
     [capdefs.scheduleTime.capability.ID] = {
-      [capdefs.scheduleTime.capability.commands.setScheduleTime.NAME] = set_schedule_time,
+      [capdefs.scheduleTime.capability.commands.setScheduleTime.NAME] = require("commands").set_schedule_time,
     },
     [capdefs.poolSpaConfig.capability.ID] = {
       [capdefs.poolSpaConfig.capability.commands.setPoolSpaConfig.NAME] = config_cmd_handlers.set_pool_spa_config,
@@ -389,6 +381,7 @@ local driver_template = {
       [capdefs.poolSpaFreezeControl.capability.commands.setPoolSpaFreezeCycle.NAME] = config_cmd_handlers.set_freeze_config,
     },
   },
+
   NAME = "intermatic-pe653",
   can_handle = can_handle_zwave,
 }
