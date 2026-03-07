@@ -1,7 +1,7 @@
 name: configuration-mode
 components:
 - id: main
-  label: Configuration
+  label: Pool
   capabilities:
   - id: platinummassive43262.firmwareVersion
     version: 1
@@ -14,54 +14,41 @@ components:
   - id: refresh
     version: 1
   categories:
-    - name: WaterValve
-- id: heater
-  label: Heater Configuration
+  - name: WaterValve
+- id: circuit1
+  label: Circuit 1
   capabilities:
-  - id: platinummassive43262.pe653FiremanConfig
+  - id: switch
     version: 1
-  - id: platinummassive43262.pe653HeaterSafetyConfig
-    version: 1
-  categories:
-    - name: WaterValve
-- id: vsp
-  label: Variable Speed Pump Configuration
+- id: circuit2
+  label: Circuit 2
   capabilities:
-  - id: platinummassive43262.pe653VspSpeed1Config
+  - id: switch
     version: 1
-  - id: platinummassive43262.pe653VspSpeed2Config
-    version: 1
-  - id: platinummassive43262.pe653VspSpeed3Config
-    version: 1
-  - id: platinummassive43262.pe653VspSpeed4Config
-    version: 1
-  - id: platinummassive43262.pe653VspMaxSpeedConfig
-    version: 1
-  categories:
-    - name: WaterValve
-- id: freezeControl
-  label: Freeze Control Configuration
+- id: circuit3
+  label: Circuit 3
   capabilities:
-  - id: platinummassive43262.pe653FreezeTemperature
+  - id: switch
     version: 1
-  - id: platinummassive43262.pe653Circuit1Freeze
+- id: circuit4
+  label: Circuit 4
+  capabilities:
+  - id: switch
     version: 1
-  - id: platinummassive43262.pe653Circuit2Freeze
+- id: circuit5
+  label: Circuit 5
+  capabilities:
+  - id: switch
     version: 1
-  - id: platinummassive43262.pe653Circuit3Freeze
+- id: schedules
+  label: Schedules
+  capabilities:
+  - id: platinummassive43262.pe653Schedule
     version: 1
-  - id: platinummassive43262.pe653Circuit4Freeze
+  - id: platinummassive43262.pe653ScheduleTime
     version: 1
-  - id: platinummassive43262.pe653Circuit5Freeze
+  - id: platinummassive43262.pe653Schedules
     version: 1
-  - id: platinummassive43262.pe653VspFreeze
-    version: 1
-  - id: platinummassive43262.pe653PoolSpaFreezeCycle
-    version: 1
-  - id: platinummassive43262.pe653HeaterFreeze
-    version: 1
-  categories:
-    - name: WaterValve
 - id: temperatureOffsets
   label: Temperature Offsets
   capabilities:
@@ -71,24 +58,50 @@ components:
     version: 1
   - id: platinummassive43262.pe653SolarOffset
     version: 1
-  categories:
-    - name: WaterValve
 metadata:
   deviceType: WaterValve
   ocfDeviceType: oic.d.watervalve
   deviceTypeId: WaterValve
 preferences:
-  - title: "Mode"
+  - title: "Operation Mode"
     name: mode
     description: "Switch between configuration and operation mode"
     required: true
     preferenceType: enumeration
     definition:
       options:
-        configuration: "Configuration Mode"
-        operation: "Operation Mode"
+        configuration: "Configuration (Show Schedules)"
+        operation: "Operation (Clean View)"
       default: configuration
-  - title: "Change Profile"
+  - title: "Create Child Switches"
+    name: createChildSwitches
+    description: "Create standalone devices for Circuits"
+    required: true
+    preferenceType: boolean
+    definition:
+      default: true
+  - title: "Create Child Temp Sensors"
+    name: createChildTemp
+    description: "Create standalone Temperature sensor devices"
+    required: true
+    preferenceType: boolean
+    definition:
+      default: true
+  - title: "Create Child Heater"
+    name: createChildHeater
+    description: "Create a standalone Thermostat device for Heater"
+    required: true
+    preferenceType: boolean
+    definition:
+      default: false
+  - title: "Enable Schedules"
+    name: enableSchedules
+    description: "Show schedule management (disable if PE653 has no calendar)"
+    required: true
+    preferenceType: boolean
+    definition:
+      default: true
+  - title: "Current Profile"
     name: changeProfile
     description: "Choose profile to use"
     required: true
@@ -99,6 +112,7 @@ preferences:
         p_ssss__hwas: "P_-SSSS_-_-H-WAS"
         p_sssss__wa_: "P_-SSSSS-_-_-WA_"
         p_sssss__was: "P_-SSSSS-_-_-WAS"
+        p_sss____wa_: "P_-SSS__-_-_-WA_"
         pssss___hwas: "PS-SSS__-_-H-WAS"
         pssss__vhwas: "PS-SSS__-V-H-WAS"
         pssss_sv_was: "PS-SSS_S-V-_-WAS"
@@ -115,7 +129,7 @@ preferences:
       default: -5
   - title: "Daylight Savings Time"
     name: timezoneDST
-    description: "Change the PE653 time to reflect daylight savings vs standard time."
+    description: "Change the PE653 time to reflect daylight savings vs standard time"
     required: true
     preferenceType: enumeration
     definition:
@@ -152,7 +166,7 @@ preferences:
       default: 0
   - title: "Thermostat Setpoint Scale"
     name: setpointScale
-    description: "Some firmware versions require the alternate setpoint scale. If thermostat setpoint changes do not work, try changing this setting."
+    description: "Some firmware versions require alternate setpoint scale"
     required: true
     preferenceType: enumeration
     definition:
@@ -162,7 +176,7 @@ preferences:
       default: 0
   - title: "Z-Wave Delay (in milliseconds)"
     name: zwDelay
-    description: "Delay between z-wave commands sent to the PE653. Default is 1000ms (1s)."
+    description: "Delay between z-wave commands sent to the PE653. Default is 1000ms (1s)"
     required: true
     preferenceType: integer
     definition:

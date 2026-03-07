@@ -1,21 +1,13 @@
 -- Copyright 2022 philh30
---
--- Licensed under the Apache License, Version 2.0 (the "License");
--- you may not use this file except in compliance with the License.
--- You may obtain a copy of the License at
---
---     http://www.apache.org/licenses/LICENSE-2.0
---
--- Unless required by applicable law or agreed to in writing, software
--- distributed under the License is distributed on an "AS IS" BASIS,
--- WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
--- See the License for the specific language governing permissions and
--- limitations under the License.
+-- Licensed under the Apache License, Version 2.0
 
 local get = require "get_constants"
 local evt = require "events"
 local map = require "cap_ep_map"
 local active = require "active_mode"
+local zwave_optimizer = require "zwave-optimizer"
+local child_manager = require "child-manager"
+local capabilities = require "st.capabilities"
 
 local man_prop = {}
 
@@ -39,10 +31,28 @@ function man_prop.process84Event(device,payload)
 	cooldownTimer.minutes = math.floor(cooldownTimer.raw / 60)
 	cooldownTimer.seconds = cooldownTimer.raw - cooldownTimer.minutes * 60
 	cooldownTimer.formatted = cooldownTimer.minutes and (cooldownTimer.minutes .. ':' .. ((cooldownTimer.seconds < 10) and '0' or '') .. cooldownTimer.seconds) or nil
+	
+	-- Extract temperature values
+	local w_temp = (payload[get.WATER_TEMP_84(device)] >= 0) and payload[get.WATER_TEMP_84(device)] or payload[get.WATER_TEMP_84(device)] + 255
+	local a_temp = (payload[get.AIR_TEMP_FREEZE_84(device)] >= 0) and payload[get.AIR_TEMP_FREEZE_84(device)] or payload[get.AIR_TEMP_FREEZE_84(device)] + 255
+	local s_temp = (payload[get.AIR_TEMP_SOLAR_84(device)] >= 0) and payload[get.AIR_TEMP_SOLAR_84(device)] or payload[get.AIR_TEMP_SOLAR_84(device)] + 255
+	
+	-- Update child temperature devices
+	child_manager.update_temp_child(device, 'water', w_temp)
+	child_manager.update_temp_child(device, 'air', a_temp)
+	child_manager.update_temp_child(device, 'solar', s_temp)
+	
+	-- Update child circuit switches
+	child_manager.update_circuit_child(device, 1, switch1)
+	child_manager.update_circuit_child(device, 2, switch2)
+	child_manager.update_circuit_child(device, 3, ((payload[get.SWITCHES_84(device)] & 4) ~= 0) and 'on' or 'off')
+	child_manager.update_circuit_child(device, 4, ((payload[get.SWITCHES_84(device)] & 8) ~= 0) and 'on' or 'off')
+	child_manager.update_circuit_child(device, 5, ((payload[get.SWITCHES_84(device)] & 16) ~= 0) and 'on' or 'off')
+	
 	local update = {
 		{ type = 'firmwareVersion', state = payload[get.VER_MAIN_MAJOR_84(device)] .. '.' .. payload[get.VER_MAIN_MINOR_84(device)]},
-		{ type = 'switch1', state = ((payload[get.SWITCHES_84(device)] & 1) ~= 0) and 'on' or 'off'},
-		{ type = 'switch2', state = ((payload[get.SWITCHES_84(device)] & 2) ~= 0) and 'on' or 'off'},
+		{ type = 'switch1', state = switch1},
+		{ type = 'switch2', state = switch2},
 		{ type = 'switch3', state = ((payload[get.SWITCHES_84(device)] & 4) ~= 0) and 'on' or 'off'},
 		{ type = 'switch4', state = ((payload[get.SWITCHES_84(device)] & 8) ~= 0) and 'on' or 'off'},
 		{ type = 'switch5', state = ((payload[get.SWITCHES_84(device)] & 16) ~= 0) and 'on' or 'off'},
@@ -58,9 +68,9 @@ function man_prop.process84Event(device,payload)
 		{ type = 'heater', state = (not get.EXPANSION_5043(device)) and (((payload[get.SWITCHES_84(device)] & 0x10) ~= 0) and 'on' or 'off') or nil},
 		{ type = 'heaterCooldown', state = cooldown},
 		{ type = 'heaterCooldownTimer', state = cooldownTimer.formatted},
-		{ type = 'waterTemp', state = (payload[get.WATER_TEMP_84(device)] >= 0) and payload[get.WATER_TEMP_84(device)] or payload[get.WATER_TEMP_84(device)] + 255},
-		{ type = 'airTemp', state = (payload[get.AIR_TEMP_FREEZE_84(device)] >= 0) and payload[get.AIR_TEMP_FREEZE_84(device)] or payload[get.AIR_TEMP_FREEZE_84(device)] + 255},
-		{ type = 'solarTemp', state = (payload[get.AIR_TEMP_SOLAR_84(device)] >= 0) and payload[get.AIR_TEMP_SOLAR_84(device)] or payload[get.AIR_TEMP_SOLAR_84(device)] + 255},
+		{ type = 'waterTemp', state = w_temp},
+		{ type = 'airTemp', state = a_temp},
+		{ type = 'solarTemp', state = s_temp},
 		{ type = 'clock', state = string.format('%02d',payload[get.CLOCK_HOUR_84(device)]) .. ':' .. string.format('%02d',payload[get.CLOCK_MINUTE_84(device)])},
 	}
 	evt.post_event(device,0x91,0x84,update)
