@@ -19,7 +19,7 @@ local function process_multiline(resp_array)
     for _, resp in ipairs(resp_array) do
         str = str .. resp
     end
-    local t = json.decode(str,1,nil)
+    local t = json.decode(str)
     if t.result then t = t.result[1] end
     return t
 end
