@@ -48,7 +48,7 @@ end
 function api.get_interface_information(ip,passkey)
   local success, response = api.send_lan_command(ip,'POST','sony/system',{method="getInterfaceInformation",id=1,params={{}},version="1.0"},passkey or '')
   if success then
-    return json.decode(response[1],1,nil)
+    return json.decode(response[1])
   else
     log.warn(string.format('No response from %s to API command getInterfaceInformation',ip))
     return nil
